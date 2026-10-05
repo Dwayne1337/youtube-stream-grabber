@@ -1,0 +1,8 @@
+{
+  "name": "youtube-stream-grabber",
+  "private": true,
+  "type": "commonjs",
+  "scripts": { "start": "bun yt_live_link_saver.js", "test": "node --test *.test.mjs", "check": "node --check yt_live_link_saver.js" },
+  "dependencies": { "@local/youtube-utilities": "file:../youtube-utilities" },
+  "engines": { "node": ">=22.16" }
+}

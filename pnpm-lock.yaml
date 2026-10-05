@@ -1,0 +1,23 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@local/youtube-utilities':
+        specifier: file:../youtube-utilities
+        version: file:../youtube-utilities
+
+packages:
+
+  '@local/youtube-utilities@file:../youtube-utilities':
+    resolution: {directory: ../youtube-utilities, type: directory}
+    engines: {node: '>=22'}
+
+snapshots:
+
+  '@local/youtube-utilities@file:../youtube-utilities': {}

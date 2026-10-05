@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 "use strict";
+const YouTube = require("@local/youtube-utilities");
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -188,117 +189,18 @@ function isPlaylistNotFoundError(err) {
   return msg.includes("playlistNotFound");
 }
 
-async function apiGetJson(endpoint, params, { timeoutSeconds, headers } = {}) {
+async function apiGetJson(endpoint, params, { timeoutSeconds = 30, headers } = {}) {
   const url = new URL(endpoint);
-  for (const [key, value] of Object.entries(params)) {
-    url.searchParams.set(key, value);
-  }
-
-  const controller = new AbortController();
-  const timeoutMs = Math.max(1, Number(timeoutSeconds)) * 1000;
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const response = await fetch(url.toString(), {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        "User-Agent": "yt-live-link-saver/1.0",
-        ...(headers || {}),
-      },
-      signal: controller.signal,
-    });
-
-    const bodyText = await response.text();
-    if (!response.ok) {
-      throw new Error(formatGoogleApiError(response.status, bodyText));
-    }
-    return bodyText ? JSON.parse(bodyText) : {};
-  } catch (err) {
-    if (err && typeof err === "object" && err.name === "AbortError") {
-      throw new Error(`Request timed out after ${timeoutSeconds} seconds`);
-    }
-    throw err;
-  } finally {
-    clearTimeout(timeoutId);
-  }
+  for (const [key,value] of Object.entries(params || {})) url.searchParams.set(key,value);
+  return await YouTube.requestJson(url,{ headers:{ Accept:'application/json',...(headers || {}) } },{ timeoutMs:Math.max(1,Number(timeoutSeconds))*1000 }) || {};
 }
-
-async function apiPostJson(endpoint, params, body, { timeoutSeconds, headers } = {}) {
+async function apiPostJson(endpoint,params,body,{ timeoutSeconds = 30, headers } = {}) {
   const url = new URL(endpoint);
-  for (const [key, value] of Object.entries(params || {})) {
-    url.searchParams.set(key, value);
-  }
-
-  const controller = new AbortController();
-  const timeoutMs = Math.max(1, Number(timeoutSeconds)) * 1000;
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const response = await fetch(url.toString(), {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        "User-Agent": "yt-live-link-saver/1.0",
-        ...(headers || {}),
-      },
-      body: JSON.stringify(body ?? {}),
-      signal: controller.signal,
-    });
-
-    const bodyText = await response.text();
-    if (!response.ok) {
-      throw new Error(formatGoogleApiError(response.status, bodyText));
-    }
-    return bodyText ? JSON.parse(bodyText) : {};
-  } catch (err) {
-    if (err && typeof err === "object" && err.name === "AbortError") {
-      throw new Error(`Request timed out after ${timeoutSeconds} seconds`);
-    }
-    throw err;
-  } finally {
-    clearTimeout(timeoutId);
-  }
+  for (const [key,value] of Object.entries(params || {})) url.searchParams.set(key,value);
+  return await YouTube.requestJson(url,{ method:'POST',headers:{ 'Content-Type':'application/json',...(headers || {}) },body:JSON.stringify(body ?? {}) },{ timeoutMs:Math.max(1,Number(timeoutSeconds))*1000 }) || {};
 }
-
-async function apiPostForm(endpoint, form, { timeoutSeconds, headers } = {}) {
-  const body = new URLSearchParams();
-  for (const [key, value] of Object.entries(form || {})) {
-    if (value === undefined || value === null) continue;
-    body.set(key, String(value));
-  }
-
-  const controller = new AbortController();
-  const timeoutMs = Math.max(1, Number(timeoutSeconds)) * 1000;
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/x-www-form-urlencoded",
-        "User-Agent": "yt-live-link-saver/1.0",
-        ...(headers || {}),
-      },
-      body: body.toString(),
-      signal: controller.signal,
-    });
-
-    const bodyText = await response.text();
-    if (!response.ok) {
-      throw new Error(formatGoogleApiError(response.status, bodyText));
-    }
-    return bodyText ? JSON.parse(bodyText) : {};
-  } catch (err) {
-    if (err && typeof err === "object" && err.name === "AbortError") {
-      throw new Error(`Request timed out after ${timeoutSeconds} seconds`);
-    }
-    throw err;
-  } finally {
-    clearTimeout(timeoutId);
-  }
+async function apiPostForm(endpoint,form,{ timeoutSeconds = 30, headers } = {}) {
+  return await YouTube.requestJson(endpoint,{ method:'POST',headers,body:new URLSearchParams(form) },{ timeoutMs:Math.max(1,Number(timeoutSeconds))*1000 }) || {};
 }
 
 async function waitForPlaylistToBeReady(args, accessToken, playlistId, { timeoutSeconds } = {}) {
@@ -509,81 +411,7 @@ async function filterCurrentlyLiveVideoIds(apiKey, videoIds, { timeoutSeconds })
   return uniqueExactStrings(liveIds);
 }
 
-async function fetchLiveVideoIdsViaUploads(
-  apiKey,
-  channelId,
-  {
-    scanLatest,
-    maxResults,
-    timeoutSeconds,
-    uploadsPlaylistIdByChannelId,
-    knownLiveVideoIdsByChannelId,
-  }
-) {
-  const uploadsCache =
-    uploadsPlaylistIdByChannelId instanceof Map ? uploadsPlaylistIdByChannelId : new Map();
-  const knownLiveCache =
-    knownLiveVideoIdsByChannelId instanceof Map ? knownLiveVideoIdsByChannelId : new Map();
-
-  const knownIds = knownLiveCache.get(channelId);
-  if (Array.isArray(knownIds) && knownIds.length) {
-    const stillLive = await filterCurrentlyLiveVideoIds(apiKey, knownIds, { timeoutSeconds });
-    if (stillLive.length) {
-      knownLiveCache.set(channelId, stillLive);
-      return stillLive.slice(0, maxResults);
-    }
-    knownLiveCache.set(channelId, []);
-  }
-
-  let uploadsPlaylistId = uploadsCache.get(channelId);
-  if (!uploadsPlaylistId) {
-    uploadsPlaylistId = await fetchUploadsPlaylistId(apiKey, channelId, { timeoutSeconds });
-    uploadsCache.set(channelId, uploadsPlaylistId);
-  }
-
-  const recentVideoIds = await fetchRecentVideoIdsFromUploadsPlaylist(apiKey, uploadsPlaylistId, {
-    scanLatest,
-    timeoutSeconds,
-  });
-  const liveIds = await filterCurrentlyLiveVideoIds(apiKey, recentVideoIds, { timeoutSeconds });
-
-  knownLiveCache.set(channelId, liveIds);
-  return liveIds.slice(0, maxResults);
-}
-
-function extractVideoIdFromUrlOrId(text) {
-  const raw = text.trim();
-  if (!raw) return null;
-
-  if (raw.length === 11 && /^[a-zA-Z0-9_-]+$/.test(raw)) return raw;
-
-  let parsed;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    return null;
-  }
-
-  const host = (parsed.hostname || "").toLowerCase();
-  const pathname = parsed.pathname || "";
-
-  if (host === "youtu.be") {
-    const candidate = pathname.replace(/^\/+/, "").split("/", 1)[0];
-    return candidate || null;
-  }
-
-  if (host === "youtube.com" || host.endsWith(".youtube.com")) {
-    if (pathname === "/watch") {
-      return parsed.searchParams.get("v");
-    }
-    if (pathname.startsWith("/live/")) {
-      const candidate = pathname.slice("/live/".length).split("/", 1)[0];
-      return candidate || null;
-    }
-  }
-
-  return null;
-}
+function extractVideoIdFromUrlOrId(text) { return YouTube.extractYoutubeVideoId(text) || null; }
 
 function readExistingVideoIds(filePath) {
   let content;
@@ -1267,29 +1095,15 @@ async function refreshAccessToken(oauth, { timeoutSeconds }) {
   return { accessToken: token, expiresInSeconds: expiresIn };
 }
 
-async function getYouTubeAccessToken(oauth, state, { timeoutSeconds }) {
-  const accessTokenFromEnv = oauth && typeof oauth.accessToken === "string" ? oauth.accessToken : null;
-  if (accessTokenFromEnv) return accessTokenFromEnv;
-
-  const oauthState = state && state.oauth && typeof state.oauth === "object" ? state.oauth : null;
-  const now = Date.now();
-  if (
-    oauthState &&
-    typeof oauthState.accessToken === "string" &&
-    oauthState.accessToken &&
-    Number.isFinite(oauthState.expiresAtMs) &&
-    oauthState.expiresAtMs - now > 60_000
-  ) {
-    return oauthState.accessToken;
-  }
-
-  const refreshed = await refreshAccessToken(oauth, { timeoutSeconds });
-  if (oauthState) {
-    oauthState.accessToken = refreshed.accessToken;
-    const ttlMs = Math.max(60_000, Number(refreshed.expiresInSeconds || 0) * 1000);
-    oauthState.expiresAtMs = now + ttlMs;
-  }
-  return refreshed.accessToken;
+async function getYouTubeAccessToken(oauth,state,{ timeoutSeconds }) {
+  if (oauth.accessToken) return oauth.accessToken;
+  state ||= { oauth:{} }; state.oauth ||= {};
+  state.tokenProvider ||= YouTube.createTokenProvider({
+    load:async()=>({ access_token:state.oauth.accessToken,expiry_date:state.oauth.expiresAtMs }),
+    save:async tokens=>{ state.oauth.accessToken=tokens.access_token; state.oauth.expiresAtMs=tokens.expiry_date; },
+    refresh:async()=>{ const value=await refreshAccessToken(oauth,{ timeoutSeconds }); return { access_token:value.accessToken,expires_in:value.expiresInSeconds }; },
+  });
+  return state.tokenProvider();
 }
 
 function shouldAutoSetupOauth(args) {
@@ -1418,6 +1232,9 @@ async function insertVideoIntoPlaylist(accessToken, playlistId, videoId, { timeo
     },
     { timeoutSeconds, headers: { Authorization: `Bearer ${accessToken}` } }
   );
+  if (process.env.YOUTUBE_DOWNLOADER_EVENT_URL) {
+    await YouTube.publishLocalEvent({ videoId, sourceId:`https://www.youtube.com/playlist?list=${playlistId}`, published:new Date().toISOString(), updated:new Date().toISOString() },eventOutboxOptions());
+  }
 }
 
 async function fetchPlaylistVideoIdSet(accessToken, playlistId, { timeoutSeconds }) {
@@ -1488,7 +1305,8 @@ async function obtainOauthTokensInteractive(oauth, { timeoutSeconds }) {
     throw new Error("Missing OAuth client. Set YOUTUBE_OAUTH_CLIENT_ID and YOUTUBE_OAUTH_CLIENT_SECRET.");
   }
 
-  const stateToken = crypto.randomBytes(16).toString("hex");
+  const oauthSession = YouTube.createOAuthSession();
+  const stateToken = oauthSession.state;
   let redirectUri = null;
   let rl = null;
 
@@ -1572,7 +1390,7 @@ async function obtainOauthTokensInteractive(oauth, { timeoutSeconds }) {
       return;
     }
 
-    if (parsed.pathname !== "/oauth2callback") {
+    if (req.method !== "GET" || parsed.pathname !== "/oauth2callback") {
       res.statusCode = 404;
       res.end("Not found");
       return;
@@ -1638,6 +1456,8 @@ async function obtainOauthTokensInteractive(oauth, { timeoutSeconds }) {
     url.searchParams.set("prompt", "consent");
     url.searchParams.set("scope", "https://www.googleapis.com/auth/youtube");
     url.searchParams.set("state", stateToken);
+    url.searchParams.set("code_challenge",oauthSession.codeChallenge);
+    url.searchParams.set("code_challenge_method","S256");
 
     console.log("Open this URL in your browser to authorize YouTube access:");
     console.log(url.toString());
@@ -1649,7 +1469,7 @@ async function obtainOauthTokensInteractive(oauth, { timeoutSeconds }) {
       console.log("If your browser is on a different machine:");
       console.log("1) Approve access in the browser.");
       console.log("2) It will redirect to a localhost URL and may fail to load.");
-      console.log("3) Copy the full redirect URL (or just the code=... value) and paste it below.");
+      console.log("3) Copy the full redirect URL, including state, and paste it below.");
 
       rl = readline.createInterface({ input: process.stdin, output: process.stdout });
       rl.setPrompt("> ");
@@ -1661,11 +1481,11 @@ async function obtainOauthTokensInteractive(oauth, { timeoutSeconds }) {
           parsedInput && typeof parsedInput.state === "string" ? parsedInput.state.trim() : null;
 
         if (!code) {
-          console.error("Could not parse a code. Paste the full redirect URL or the code value.");
+          console.error("Could not parse a code. Paste the full redirect URL including state.");
           rl.prompt();
           return;
         }
-        if (returnedState && returnedState !== stateToken) {
+        if (returnedState !== stateToken) {
           console.error("State mismatch. Paste the redirect URL from the same authorization attempt.");
           rl.prompt();
           return;
@@ -1699,6 +1519,7 @@ async function obtainOauthTokensInteractive(oauth, { timeoutSeconds }) {
       client_secret: oauth.clientSecret,
       redirect_uri: redirectUri,
       grant_type: "authorization_code",
+      code_verifier: oauthSession.codeVerifier,
     },
     { timeoutSeconds }
   );
@@ -1808,6 +1629,7 @@ async function runOauthSetup(args) {
 }
 
 async function runPlaylistSync(args, state) {
+  if (process.env.YOUTUBE_DOWNLOADER_EVENT_URL) await YouTube.flushLocalEvents(eventOutboxOptions());
   const rawOutputPath = args.output || process.env.YOUTUBE_OUTPUT || DEFAULT_OUTPUT_FILE;
   const outputPath = resolveOutputPath(rawOutputPath);
 
@@ -1869,6 +1691,8 @@ async function runPlaylistSync(args, state) {
 }
 
 async function runOnce(args, state) {
+  if (process.env.YOUTUBE_DOWNLOADER_EVENT_URL) await YouTube.flushLocalEvents(eventOutboxOptions());
+
   const apiKey = args.apiKey || process.env.YOUTUBE_API_KEY;
   const channelInputs = getChannelInputs(args);
   const rawOutputPath = args.output || process.env.YOUTUBE_OUTPUT || DEFAULT_OUTPUT_FILE;
@@ -1971,6 +1795,7 @@ async function runOnce(args, state) {
 
   const allLiveVideoIds = new Set();
   const errors = [];
+  const candidates = new Map();
   for (const channelInput of channelInputs) {
     try {
       let channelId = channelIdByInput.get(channelInput);
@@ -1982,18 +1807,14 @@ async function runOnce(args, state) {
       }
       debugLog(args, `Channel: ${channelInput} -> ${channelId}`);
 
-      const liveVideoIds = useSearch
-        ? await fetchLiveVideoIdsViaSearch(apiKey, channelId, {
-            maxResults: args.maxResults,
-            timeoutSeconds: args.timeoutSeconds,
-          })
-        : await fetchLiveVideoIdsViaUploads(apiKey, channelId, {
-            scanLatest,
-            maxResults: args.maxResults,
-            timeoutSeconds: args.timeoutSeconds,
-            uploadsPlaylistIdByChannelId,
-            knownLiveVideoIdsByChannelId,
-          });
+      let liveVideoIds = [];
+      if (useSearch) liveVideoIds = await fetchLiveVideoIdsViaSearch(apiKey,channelId,{ maxResults:args.maxResults,timeoutSeconds:args.timeoutSeconds });
+      else {
+        let uploads = uploadsPlaylistIdByChannelId.get(channelId);
+        if (!uploads) { uploads = await fetchUploadsPlaylistId(apiKey,channelId,{ timeoutSeconds:args.timeoutSeconds }); uploadsPlaylistIdByChannelId.set(channelId,uploads); }
+        const recent = await fetchRecentVideoIdsFromUploadsPlaylist(apiKey,uploads,{ scanLatest,timeoutSeconds:args.timeoutSeconds });
+        candidates.set(channelId,uniqueExactStrings([...(knownLiveVideoIdsByChannelId.get(channelId) || []),...recent]));
+      }
       debugLog(args, `Channel: ${channelId} liveCount=${liveVideoIds.length}`);
       for (const id of liveVideoIds) allLiveVideoIds.add(id);
     } catch (err) {
@@ -2003,6 +1824,14 @@ async function runOnce(args, state) {
       errors.push(`[${channelInput}] ${message}`);
     }
   }
+
+  if (!useSearch) {
+    const ids = uniqueExactStrings([...candidates.values()].flat());
+    const live = new Set();
+    for (let index=0;index<ids.length;index+=50) for (const id of await filterCurrentlyLiveVideoIds(apiKey,ids.slice(index,index+50),{ timeoutSeconds:args.timeoutSeconds })) live.add(id);
+    for (const [channel,values] of candidates) { const selected = values.filter(id=>live.has(id)); knownLiveVideoIdsByChannelId.set(channel,selected); for (const id of selected.slice(0,args.maxResults)) allLiveVideoIds.add(id); }
+  }
+  if (state.discoveryFile) await YouTube.writeFileAtomic(state.discoveryFile,JSON.stringify({ channels:[...channelIdByInput],uploads:[...uploadsPlaylistIdByChannelId] }));
 
   if (errors.length) console.error(errors.join("\n"));
 
@@ -2098,6 +1927,7 @@ async function runOnce(args, state) {
   return errors.length || playlistFailures.length ? 1 : 0;
 }
 
+function eventOutboxOptions() { return { directory:process.env.YOUTUBE_EVENT_OUTBOX || `${process.env.YOUTUBE_OUTPUT || DEFAULT_OUTPUT_FILE}.events`, endpoint:process.env.YOUTUBE_DOWNLOADER_EVENT_URL, token:process.env.YOUTUBE_DOWNLOADER_EVENT_TOKEN }; }
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -2133,9 +1963,14 @@ async function main(argv) {
 
   debugLog(args, `Debug: enabled envFile=${args.envFile || "(none)"}`);
 
+  const discoveryFile = path.resolve(process.env.YOUTUBE_DISCOVERY_CACHE || `${resolveOutputPath(args.output || process.env.YOUTUBE_OUTPUT || DEFAULT_OUTPUT_FILE)}.discovery.json`);
+  if (process.env.YOUTUBE_DOWNLOADER_EVENT_URL && !process.env.YOUTUBE_EVENT_OUTBOX) process.env.YOUTUBE_EVENT_OUTBOX = `${resolveOutputPath(args.output || process.env.YOUTUBE_OUTPUT || DEFAULT_OUTPUT_FILE)}.events`;
+  let discovery = {};
+  try { discovery = JSON.parse(fs.readFileSync(discoveryFile,'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   const state = {
-    channelIdByInput: new Map(),
-    uploadsPlaylistIdByChannelId: new Map(),
+    discoveryFile,
+    channelIdByInput: new Map(discovery.channels || []),
+    uploadsPlaylistIdByChannelId: new Map(discovery.uploads || []),
     knownLiveVideoIdsByChannelId: new Map(),
     oauth: {
       accessToken: null,
@@ -2187,7 +2022,9 @@ async function main(argv) {
   }
 }
 
-main(process.argv.slice(2))
+module.exports = { parseArgs, runOnce, insertVideoIntoPlaylist, getYouTubeAccessToken, filterCurrentlyLiveVideoIds };
+
+if (require.main === module) main(process.argv.slice(2))
   .then((code) => process.exit(code))
   .catch((err) => {
     console.error(err instanceof Error ? err.message : String(err));

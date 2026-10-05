@@ -88,3 +88,11 @@ bun yt_live_link_saver.js --env-file .env --playlist-sync
 - Playlist saving uses a local queue file so temporary OAuth/API failures are retried on later runs. You can override the queue location with `YOUTUBE_PLAYLIST_QUEUE_FILE`.
 - Output-file sync stores a small local state file (next to `YOUTUBE_OUTPUT` by default); override with `YOUTUBE_PLAYLIST_STATE_FILE`.
 - Use `--debug` (or `YOUTUBE_DEBUG=true`) to print verbose OAuth/playlist diagnostics to stderr.
+
+## Shared library and downloader events
+
+The sibling `youtube-utilities` package supplies shared HTTP deadlines, OAuth exchange/PKCE and durable events. Install this project's local dependency before running on a new checkout; Node 22.16+ or the existing Bun runtime is required. Stable channel/uploads IDs are cached next to the selected output file; live candidate metadata is batched across channels.
+
+Set `YOUTUBE_DOWNLOADER_EVENT_URL=http://127.0.0.1:8787/events` and `YOUTUBE_DOWNLOADER_EVENT_TOKEN` to the downloader stream token to forward successful playlist insertions. The corresponding playlist must be configured in the downloader. This boundary requires both processes on the same host, or a deliberate local relay; remote plaintext posting is rejected. `YOUTUBE_EVENT_OUTBOX` overrides the default outbox beside the output. Events persist before delivery and remain queued through outages until a 202 acknowledgement. Existing playlist reconciliation remains available.
+
+Run `npm test` for batching, token-coalescing and durable-outbox tests.
