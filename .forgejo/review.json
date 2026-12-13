@@ -1,0 +1,12 @@
+{
+  "enabled": true,
+  "blocking": true,
+  "require_resolution": true,
+  "trigger": "every_push",
+  "other_authors": "command",
+  "model": "zai-glm-5-3",
+  "thinking": "high",
+  "timeout_seconds": 600,
+  "max_diff_chars": 640000,
+  "segment_chars": 80000
+}

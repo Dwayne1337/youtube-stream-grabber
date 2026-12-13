@@ -1,0 +1,39 @@
+name: PR review
+run-name: "${{ inputs.title }}"
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        required: true
+        type: string
+      stream:
+        required: true
+        type: string
+permissions: {}
+jobs:
+  review:
+    name: Live review
+    runs-on: review-log
+    steps:
+      - name: Follow Docker, Mistral and Forgejo
+        env:
+          STREAM: ${{ inputs.stream }}
+        shell: sh
+        run: |
+          python -u - <<'PY'
+          import os, re, sys, time
+          stream = os.environ["STREAM"]
+          if not re.fullmatch("[0-9a-f]{32}", stream):
+              sys.exit("Invalid review stream")
+          with open("/progress/" + stream) as log:
+              while True:
+                  line = log.readline()
+                  if not line:
+                      if time.time() - os.fstat(log.fileno()).st_mtime > 180:
+                          sys.exit("Review telemetry stopped")
+                      time.sleep(2)
+                      continue
+                  print(line.rstrip())
+                  if " | END " in line:
+                      sys.exit(0 if line.rstrip().endswith(("complete", "stale", "skipped")) else 1)
+          PY
