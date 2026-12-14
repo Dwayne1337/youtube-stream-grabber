@@ -9,7 +9,6 @@ on:
       stream:
         required: true
         type: string
-permissions: {}
 jobs:
   review:
     name: Live review
