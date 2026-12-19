@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "project": "youtube-stream-grabber",
+  "platforms": [
+    "linux"
+  ],
+  "groups": [
+    "youtube-utilities"
+  ],
+  "signing": "No signing required for these checks.",
+  "checks": [
+    {
+      "name": "syntax-linux",
+      "platform": "linux",
+      "level": "syntax",
+      "toolchains": {
+        "node": "24",
+        "npm": "11"
+      },
+      "command": "node --check yt_live_link_saver.js"
+    }
+  ]
+}
